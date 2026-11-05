@@ -41,7 +41,8 @@ TIMES_AUTORIZADOS = {
     }, 
     "Brair Imóveis": {
         "Ricardo": "5499367651",
-        "Lucas Schwingel": "5499096535",    
+        "Lucas Schwingel": "5499096535",
+        "Marina": "5496141432",
     }
 }
 
