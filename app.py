@@ -1,9 +1,8 @@
 import streamlit as st
 import pandas as pd
 from fpdf import FPDF
-import datetime
 from PIL import Image
-import io
+from pathlib import Path
 import os
 
 # 1. Configuração da página
@@ -119,10 +118,50 @@ else:
         """, unsafe_allow_html=True)
 
     def formatar_br(valor, casas=2):
-        try:
-            if pd.isna(valor): return "0"
-            return f"{valor:,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
-        except: return str(valor)
+        if pd.isna(valor):
+            return "—"
+        return f"{valor:,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    def indicadores_mercado(dados):
+        share = dados["%Share"]
+        if share == "Sem Loja":
+            share_formatado = share
+        elif pd.isna(share):
+            share_formatado = "—"
+        else:
+            share_formatado = f"{formatar_br(share * 100)}%"
+
+        demanda = dados["Demanda"]
+        demanda_formatada = "—" if pd.isna(demanda) else f"R$ {formatar_br(demanda)}"
+        return (
+            ("👥", "População", formatar_br(dados["População"], 0)),
+            ("🏠", "Lojas Atuais", formatar_br(dados["N° FSJ"], 0)),
+            ("🏗️", "Lojas Cabem", formatar_br(dados["Lojas Cabem"], 0)),
+            ("📊", "Share", share_formatado),
+            ("📈", "Demanda", demanda_formatada),
+        )
+
+    def calcular_score_mercado(dados):
+        score = 0
+        if dados["Lojas Cabem"] > 0:
+            score += 15
+        # Sem operação da rede, a participação usada no cálculo é zero.
+        share = dados["%Share"]
+        if share == "Sem Loja" or (pd.notna(share) and share <= 0.30):
+            score += 15
+
+        limites = {"RS": (6000, 1200000), "SC": (15000, 2000000), "PR": (15000, 2000000)}
+        if dados["UF"] in limites:
+            for campo, minimo in zip(("População", "Demanda"), limites[dados["UF"]]):
+                valor = dados[campo]
+                if pd.isna(valor):
+                    continue
+                if valor < minimo:
+                    score -= 15
+                elif valor > minimo:
+                    score += 4.5
+
+        return max(0, min(30, score))
 
     def exportar_pdf(dados_cidade, endereco, obs, avaliacoes, concorrencia, polos, caracteristicas, foto_arquivo, perc_final, score_mercado, score_ponto, p_merc_txt, p_ponto_txt):
         pdf = FPDF()
@@ -132,7 +171,7 @@ else:
         def clean(txt):
             if txt is None: return ""
             t = str(txt).replace('\u2013', '-').replace('\u2014', '-').replace('\u2022', '*')
-            return t.encode('windows-1252', 'replace').decode('windows-1252')
+            return t.encode('latin-1', 'replace').decode('latin-1')
 
         pdf.set_font("Arial", "B", 12)
         pdf.cell(0, 6, txt=clean("Relatorio de Expansao - Analise de Ponto"), ln=True, align='C')
@@ -163,14 +202,12 @@ else:
         pdf.cell(0, 5, txt=clean(f"Cidade: {dados_cidade.get('Município', 'N/A')} - {dados_cidade.get('UF', '')}"), ln=True)
         
         pdf.set_font("Arial", "B", 8)
-        col_w = 63
-        pdf.cell(col_w, 5, txt=clean(f"Populacao: {formatar_br(dados_cidade.get('População', 0), 0)}"), ln=0)
-        pdf.cell(col_w, 5, txt=clean(f"Lojas Atuais: {formatar_br(dados_cidade.get('N° FSJ', 0), 0)}"), ln=0)
-        pdf.cell(col_w, 5, txt=clean(f"Renda Media: {formatar_br(dados_cidade.get('Renda Média Domiciliar (SM)', 0), 2)}"), ln=1)
-        pdf.cell(col_w, 5, txt=clean(f"Share: {formatar_br(dados_cidade.get('%Share', 0) * 100, 2)}%"), ln=0)
-        pdf.cell(col_w, 5, txt=clean(f"Demanda: {formatar_br(dados_cidade.get('Demanda', 0), 2)}"), ln=0)
-        pdf.cell(col_w, 5, txt=clean(f"Lojas Cabem: {formatar_br(dados_cidade.get('Lojas Cabem', 0), 0)}"), ln=1)
-        
+        indicadores = indicadores_mercado(dados_cidade)
+        for linha in (indicadores[:3], indicadores[3:]):
+            largura = (pdf.w - pdf.l_margin - pdf.r_margin) / len(linha)
+            for indice, (_, rotulo, valor) in enumerate(linha):
+                pdf.cell(largura, 5, txt=clean(f"{rotulo}: {valor}"), ln=indice == len(linha) - 1)
+
         pdf.ln(4)
 
         pdf.set_font("Arial", "B", 10)
@@ -238,78 +275,79 @@ else:
                 os.remove(img_path)
             except: pass
             
-        return pdf.output(dest='S').encode('latin-1', errors='replace')
+        conteudo = pdf.output(dest='S')
+        return conteudo.encode('latin-1') if isinstance(conteudo, str) else bytes(conteudo)
 
     @st.cache_data
-    def load_data():
-        try:
-            file_path = 'Ranking PCA.xlsx'
-            if not os.path.exists(file_path): return None
-            df_raw = pd.read_excel(file_path, header=None)
-            header_idx = 0
-            for i, row in df_raw.iterrows():
-                if "Município" in [str(val).strip() for val in row.values]:
-                    header_idx = i
-                    break
-            df = pd.read_excel(file_path, skiprows=header_idx)
-            df.columns = [str(c).strip() for c in df.columns]
-            return df
-        except: return None
+    def load_data(caminho, ultima_modificacao):
+        bruto = pd.read_excel(caminho, header=None)
+        for indice, linha in bruto.iterrows():
+            cabecalhos = linha.fillna("").astype(str).str.strip()
+            if "Município" in cabecalhos.values:
+                break
+        else:
+            raise ValueError("A coluna Município não foi encontrada.")
 
-    df = load_data()
+        df = bruto.iloc[indice + 1:].copy()
+        df.columns = cabecalhos
+        if "População(ArcGis)" in df.columns:
+            df = df.drop(columns="População", errors="ignore")
+            df = df.rename(columns={"População(ArcGis)": "População"})
 
-    if df is not None:
+        campos_numericos = ["N° FSJ", "Demanda", "População", "Lojas Cabem"]
+        campos = ["Município", "UF", "%Share", *campos_numericos]
+        faltantes = [campo for campo in campos if campo not in df.columns]
+        if faltantes:
+            raise ValueError(f"Colunas ausentes: {', '.join(faltantes)}.")
+
+        df = df[campos].dropna(subset=["Município", "UF"]).copy()
+        df["Município"] = df["Município"].astype(str).str.strip()
+        df["UF"] = df["UF"].astype(str).str.strip().str.upper()
+        for campo in campos_numericos:
+            df[campo] = pd.to_numeric(df[campo], errors="coerce")
+
+        share = df["%Share"].astype("string").str.strip()
+        sem_loja = share.fillna("").str.casefold().eq("sem loja")
+        df["%Share"] = pd.to_numeric(share, errors="coerce").astype(float).astype(object)
+        df.loc[sem_loja, "%Share"] = "Sem Loja"
+        return df.sort_values(["Município", "UF"])
+
+    pasta_script = Path(__file__).resolve().parent
+    nomes_planilha = ("Ranking PCA(1).xlsx", "Ranking PCA.xlsx")
+    caminho_planilha = next(
+        (pasta_script / nome for nome in nomes_planilha if (pasta_script / nome).is_file()),
+        None,
+    )
+
+    try:
+        if caminho_planilha is None:
+            raise FileNotFoundError("Coloque ‘Ranking PCA(1).xlsx’ ou ‘Ranking PCA.xlsx’ na pasta do script.")
+        df = load_data(str(caminho_planilha), caminho_planilha.stat().st_mtime_ns)
+    except (OSError, ValueError, ImportError) as erro:
+        st.error(f"Não foi possível carregar o ranking. {erro}")
+        st.stop()
+
+    if not df.empty:
         st.title("🎯 Radar de Expansão")
         st.subheader("1. Mercado da Cidade")
-        cidades = sorted(df['Município'].dropna().unique())
-        col_cidade, col_uf = st.columns([4, 1])
-        
-        with col_cidade:
-            cidade_selecionada = st.selectbox("Selecione o município:", options=cidades, index=None, placeholder="Escolha uma cidade...")
-        
-        if cidade_selecionada:
-            dados = df[df['Município'] == cidade_selecionada].iloc[0]
-            estado_cidade = dados.get('UF', '')
-            with col_uf: st.text_input("Estado:", value=estado_cidade, disabled=True)
-            
-            populacao_cidade = dados.get('População', 0)
-            lojas_atuais = dados.get('N° FSJ', 0)
-            lojas_cabem_valor = dados.get('Lojas Cabem', 0)
-            share_valor_original = dados.get('%Share', 0)
-            demanda_cidade = dados.get('Demanda', 0)
-            renda_media = dados.get('Renda Média Domiciliar (SM)', 0)
+        municipio_selecionado = st.selectbox(
+            "Selecione o município:",
+            options=list(df[["Município", "UF"]].itertuples(index=False, name=None)),
+            format_func=lambda municipio: f"{municipio[0]} - {municipio[1]}",
+            index=None,
+            placeholder="Escolha uma cidade...",
+        )
 
-            col1, col2, col3 = st.columns(3)
-            with col1:
-                st.metric("👥 População", formatar_br(populacao_cidade, 0))
-                st.metric("📊 Share", f"{formatar_br(share_valor_original * 100, 2)}%")
-            with col2:
-                st.metric("🏠 Lojas Atuais", formatar_br(lojas_atuais, 0))
-                st.metric("📈 Demanda", formatar_br(demanda_cidade, 2))
-            with col3:
-                st.metric("💰 Renda Média", formatar_br(renda_media, 2))
-                st.metric("🏗️ Lojas Cabem", formatar_br(lojas_cabem_valor, 0))
+        if municipio_selecionado:
+            cidade_selecionada, estado_cidade = municipio_selecionado
+            dados = df[df["Município"].eq(cidade_selecionada) & df["UF"].eq(estado_cidade)].iloc[0]
 
-            score_mercado = 0
-            if lojas_cabem_valor > 0: score_mercado += 15
-            if share_valor_original <= 0.30: score_mercado += 15
-            
-            if estado_cidade == "RS":
-                if demanda_cidade < 1200000: score_mercado -= 15
-                if populacao_cidade < 6000: score_mercado -= 15
-                bonus = 0
-                if populacao_cidade > 6000: bonus += 4.5
-                if demanda_cidade > 1200000: bonus += 4.5
-                score_mercado += bonus
-            elif estado_cidade in ["SC", "PR"]:
-                if demanda_cidade < 2000000: score_mercado -= 15 
-                if populacao_cidade < 15000: score_mercado -= 15 
-                bonus = 0
-                if populacao_cidade > 15000: bonus += 4.5
-                if demanda_cidade > 2000000: bonus += 4.5
-                score_mercado += bonus
-            
-            score_mercado = max(0, min(30, score_mercado))
+            indicadores = indicadores_mercado(dados)
+            for linha in (indicadores[:3], indicadores[3:]):
+                for coluna, (icone, rotulo, valor) in zip(st.columns(len(linha)), linha):
+                    coluna.metric(f"{icone} {rotulo}", valor)
+
+            score_mercado = calcular_score_mercado(dados)
 
             st.markdown("---")
             st.subheader("2. Mídia e Localização")
@@ -445,4 +483,4 @@ else:
         else:
             st.info("Por favor, selecione um município.")
     else:
-        st.error("Arquivo 'Ranking PCA.xlsx' não encontrado.")
+        st.error("A planilha do ranking não contém municípios com UF preenchida.")
