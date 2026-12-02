@@ -109,6 +109,18 @@ else:
             display: flex;
             justify-content: center;
         }
+        @media (max-width: 760px) {
+            .st-key-indicadores_mercado_centralizados [data-testid="stHorizontalBlock"] {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+            .st-key-indicadores_mercado_centralizados [data-testid="stColumn"] {
+                width: 100%;
+            }
+            .st-key-indicadores_mercado_centralizados [data-testid="stColumn"]:last-child {
+                grid-column: 1 / -1;
+            }
+        }
         .stSelectSlider label { font-size: 0.85rem !important; font-weight: bold; }
         .score-container {
             background-color: rgba(157, 165, 177, 0.1);
@@ -351,11 +363,9 @@ else:
             dados = df[df["Município"].eq(cidade_selecionada) & df["UF"].eq(estado_cidade)].iloc[0]
 
             indicadores = indicadores_mercado(dados)
-            for coluna, (icone, rotulo, valor) in zip(st.columns(3), indicadores[:3]):
-                coluna.metric(f"{icone} {rotulo}", valor)
-
             with st.container(key="indicadores_mercado_centralizados"):
-                for coluna, (icone, rotulo, valor) in zip(st.columns(2), indicadores[3:]):
+                colunas = st.columns([1, 1, 1, 1, 1.8])
+                for coluna, (icone, rotulo, valor) in zip(colunas, indicadores):
                     coluna.metric(f"{icone} {rotulo}", valor)
 
             score_mercado = calcular_score_mercado(dados)
