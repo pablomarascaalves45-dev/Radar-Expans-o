@@ -106,6 +106,7 @@ else:
             text-align: center;
         }
         .st-key-indicadores_mercado_centralizados [data-testid="stMetricLabel"] {
+            display: flex;
             justify-content: center;
         }
         .stSelectSlider label { font-size: 0.85rem !important; font-weight: bold; }
