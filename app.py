@@ -101,6 +101,13 @@ else:
         <style>
         [data-testid="stMetricValue"] { font-size: 1.6rem !important; }
         [data-testid="stMetricLabel"] { font-size: 0.9rem !important; }
+        .st-key-indicadores_mercado_centralizados [data-testid="stMetric"] {
+            align-items: center;
+            text-align: center;
+        }
+        .st-key-indicadores_mercado_centralizados [data-testid="stMetricLabel"] {
+            justify-content: center;
+        }
         .stSelectSlider label { font-size: 0.85rem !important; font-weight: bold; }
         .score-container {
             background-color: rgba(157, 165, 177, 0.1);
@@ -343,8 +350,11 @@ else:
             dados = df[df["Município"].eq(cidade_selecionada) & df["UF"].eq(estado_cidade)].iloc[0]
 
             indicadores = indicadores_mercado(dados)
-            for linha in (indicadores[:3], indicadores[3:]):
-                for coluna, (icone, rotulo, valor) in zip(st.columns(len(linha)), linha):
+            for coluna, (icone, rotulo, valor) in zip(st.columns(3), indicadores[:3]):
+                coluna.metric(f"{icone} {rotulo}", valor)
+
+            with st.container(key="indicadores_mercado_centralizados"):
+                for coluna, (icone, rotulo, valor) in zip(st.columns(2), indicadores[3:]):
                     coluna.metric(f"{icone} {rotulo}", valor)
 
             score_mercado = calcular_score_mercado(dados)
